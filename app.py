@@ -34,6 +34,9 @@ def cached_backtest(
     max_symbols: int | None,
     max_holding_days: int,
     risk_per_trade_pct: float,
+    max_long_positions: int,
+    max_short_positions: int,
+    round_trip_cost_pct: float,
 ):
     universe = cached_universe()
     config = BacktestConfig(
@@ -42,6 +45,9 @@ def cached_backtest(
         max_symbols=max_symbols,
         max_holding_days=max_holding_days,
         risk_per_trade_pct=risk_per_trade_pct,
+        max_long_positions=max_long_positions,
+        max_short_positions=max_short_positions,
+        round_trip_cost_pct=round_trip_cost_pct,
     )
     return run_backtest(universe, config)
 
@@ -60,7 +66,9 @@ def render_chart(symbol: str, history: pd.DataFrame) -> None:
         )
     )
     fig.add_trace(go.Scatter(x=recent.index, y=recent["ema_20"], name="20 EMA", line=dict(width=1.5)))
+    fig.add_trace(go.Scatter(x=recent.index, y=recent["ema_50"], name="50 EMA", line=dict(width=1.2)))
     fig.add_trace(go.Scatter(x=recent.index, y=recent["sma_50"], name="50 SMA", line=dict(width=1.5)))
+    fig.add_trace(go.Scatter(x=recent.index, y=recent["sma_150"], name="150 SMA", line=dict(width=1.2)))
     fig.add_trace(go.Scatter(x=recent.index, y=recent["sma_200"], name="200 SMA", line=dict(width=1.5)))
     fig.update_layout(
         height=520,
@@ -139,18 +147,22 @@ else:
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Signals", len(signals))
     col2.metric("Top score", f"{top.score:.1f}")
-    col3.metric("Strongest sector", signals.groupby("sector")["sector_score"].mean().idxmax())
+    col3.metric("Long / Short", f"{(signals['side'] == 'Long').sum()} / {(signals['side'] == 'Short').sum()}")
     col4.metric("Avg risk", f"{signals['risk_pct'].mean():.1f}%")
 
     sectors = ["All"] + sorted(signals["sector"].unique().tolist())
+    sides = ["All"] + sorted(signals["side"].unique().tolist())
     strategies = ["All"] + sorted(signals["strategy"].unique().tolist())
-    filter_col1, filter_col2 = st.columns(2)
+    filter_col1, filter_col2, filter_col3 = st.columns(3)
     selected_sector = filter_col1.selectbox("Sector", sectors)
-    selected_strategy = filter_col2.selectbox("Strategy", strategies)
+    selected_side = filter_col2.selectbox("Side", sides)
+    selected_strategy = filter_col3.selectbox("Strategy", strategies)
 
     filtered = signals.copy()
     if selected_sector != "All":
         filtered = filtered[filtered["sector"] == selected_sector]
+    if selected_side != "All":
+        filtered = filtered[filtered["side"] == selected_side]
     if selected_strategy != "All":
         filtered = filtered[filtered["strategy"] == selected_strategy]
 
@@ -158,6 +170,7 @@ else:
         "symbol",
         "name",
         "sector",
+        "side",
         "strategy",
         "signal",
         "score",
@@ -167,8 +180,12 @@ else:
         "target",
         "risk_pct",
         "rsi_14",
+        "atr_pct",
+        "avg_value_cr",
         "ret_3m_pct",
+        "relative_strength_3m_pct",
         "distance_to_52w_high_pct",
+        "distance_to_52w_low_pct",
         "reasons",
     ]
     st.subheader("Today's Paper Signal List")
@@ -179,8 +196,12 @@ else:
         column_config={
             "score": st.column_config.NumberColumn("Score", format="%.1f"),
             "risk_pct": st.column_config.NumberColumn("Risk %", format="%.2f%%"),
+            "atr_pct": st.column_config.NumberColumn("ATR %", format="%.2f%%"),
+            "avg_value_cr": st.column_config.NumberColumn("Avg Value (Cr)", format="%.2f"),
             "ret_3m_pct": st.column_config.NumberColumn("3M %", format="%.2f%%"),
+            "relative_strength_3m_pct": st.column_config.NumberColumn("RS vs NIFTY", format="%.2f%%"),
             "distance_to_52w_high_pct": st.column_config.NumberColumn("From 52W High", format="%.2f%%"),
+            "distance_to_52w_low_pct": st.column_config.NumberColumn("From 52W Low", format="%.2f%%"),
         },
     )
 
@@ -210,8 +231,8 @@ st.info(
 st.divider()
 st.header("Backtest")
 st.caption(
-    "Replays the same signal rules historically. Signals are generated on close, entered at the next session open, "
-    "and exited at stop, 2R target, or max holding period."
+    "Portfolio replay with long and short books. Signals are generated on close, entered next session open, "
+    "and replaced only after an open slot becomes available."
 )
 
 backtest_col1, backtest_col2, backtest_col3, backtest_col4 = st.columns(4)
@@ -219,6 +240,10 @@ backtest_start = backtest_col1.date_input("Start date", value=date(2024, 1, 1))
 backtest_min_score = backtest_col2.slider("Backtest min score", 50, 90, DEFAULT_MIN_SCORE, 1)
 backtest_max_symbols = backtest_col3.number_input("Backtest max symbols", 5, 100, 30, 5)
 backtest_max_hold = backtest_col4.number_input("Max holding days", 5, 90, 30, 5)
+portfolio_col1, portfolio_col2, portfolio_col3 = st.columns(3)
+max_long_positions = portfolio_col1.number_input("Max long positions", 1, 20, 10, 1)
+max_short_positions = portfolio_col2.number_input("Max short positions", 0, 20, 10, 1)
+round_trip_cost_pct = portfolio_col3.slider("Round-trip cost/slippage", 0.0, 1.5, 0.35, 0.05)
 risk_per_trade_pct = st.slider("Risk per trade used for equity curve", 0.25, 3.0, 1.0, 0.25)
 run_backtest_clicked = st.button("Run backtest from selected date", type="primary")
 
@@ -230,17 +255,21 @@ if run_backtest_clicked:
             int(backtest_max_symbols),
             int(backtest_max_hold),
             float(risk_per_trade_pct),
+            int(max_long_positions),
+            int(max_short_positions),
+            float(round_trip_cost_pct),
         )
 
     if trades.empty:
         st.warning("No historical trades matched the selected backtest settings.")
     else:
-        metric_col1, metric_col2, metric_col3, metric_col4, metric_col5 = st.columns(5)
+        metric_col1, metric_col2, metric_col3, metric_col4, metric_col5, metric_col6 = st.columns(6)
         metric_col1.metric("Trades", f"{int(metrics['trades'])}")
-        metric_col2.metric("Win rate", f"{metrics['win_rate_pct']:.1f}%")
-        metric_col3.metric("Avg R", f"{metrics['avg_r']:.2f}")
+        metric_col2.metric("Long / Short", f"{int(metrics['long_trades'])} / {int(metrics['short_trades'])}")
+        metric_col3.metric("Win rate", f"{metrics['win_rate_pct']:.1f}%")
         metric_col4.metric("Total R", f"{metrics['total_r']:.2f}")
         metric_col5.metric("Profit factor", f"{metrics['profit_factor']:.2f}")
+        metric_col6.metric("Max DD", f"{metrics['max_drawdown_pct']:.1f}%")
 
         fig = go.Figure()
         fig.add_trace(
@@ -254,7 +283,7 @@ if run_backtest_clicked:
         fig.update_layout(
             height=420,
             margin=dict(l=10, r=10, t=30, b=10),
-            yaxis_title="Cumulative return at selected risk/trade (%)",
+            yaxis_title="Net cumulative return at selected risk/trade (%)",
         )
         st.plotly_chart(fig, width="stretch")
 
@@ -264,6 +293,7 @@ if run_backtest_clicked:
             "entry_date",
             "exit_date",
             "symbol",
+            "side",
             "strategy",
             "score",
             "entry",
@@ -271,16 +301,21 @@ if run_backtest_clicked:
             "planned_target",
             "exit",
             "exit_reason",
+            "gross_return_pct",
             "return_pct",
+            "cost_pct",
             "r_multiple",
             "holding_days",
+            "holding_bars",
         ]
         st.dataframe(
             trades[display_backtest_columns],
             hide_index=True,
             width="stretch",
             column_config={
+                "gross_return_pct": st.column_config.NumberColumn("Gross Return %", format="%.2f%%"),
                 "return_pct": st.column_config.NumberColumn("Return %", format="%.2f%%"),
+                "cost_pct": st.column_config.NumberColumn("Cost %", format="%.2f%%"),
                 "r_multiple": st.column_config.NumberColumn("R", format="%.2f"),
             },
         )

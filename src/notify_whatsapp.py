@@ -48,8 +48,9 @@ def build_message(signals, dashboard_url: str = "", max_rows: int = 8) -> str:
     else:
         lines = [title, "", f"Top {min(max_rows, len(signals))} candidates:"]
         for idx, row in signals.head(max_rows).iterrows():
+            side = getattr(row, "side", "Long")
             lines.append(
-                f"{idx + 1}. {row.symbol} | {row.strategy} | score {row.score} | "
+                f"{idx + 1}. {side} {row.symbol} | {row.strategy} | score {row.score} | "
                 f"entry {row.entry} | stop {row.stop} | target {row.target}"
             )
         lines.append("")
