@@ -11,7 +11,7 @@ from .data import load_universe
 from .screener import screen_universe
 
 SEND_WINDOW_START = (7, 30)
-SEND_WINDOW_END = (8, 45)
+SEND_WINDOW_END = (10, 30)
 
 
 def _today_label() -> str:
@@ -128,7 +128,7 @@ def main() -> None:
     enforce_send_window = os.getenv("ENFORCE_SEND_WINDOW", "false").lower() == "true"
     if enforce_send_window and not inside_send_window():
         now = _now_ist().strftime("%d %b %Y %H:%M %Z")
-        print(f"Skipping scheduled Telegram send outside 07:30-08:45 IST window. Current time: {now}")
+        print(f"Skipping scheduled Telegram send outside 07:30-10:30 IST window. Current time: {now}")
         return
 
     min_score = float(os.getenv("SCREENER_MIN_SCORE", DEFAULT_MIN_SCORE))
