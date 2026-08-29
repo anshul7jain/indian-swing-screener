@@ -1,8 +1,55 @@
-.venv/
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
+*.pyo
+*.pyd
+*.python-version
+.venv/
+venv/
+ENV/
+env/
 .env
-.pytest_cache/
-.streamlit/secrets.toml
-daily_signals.csv
+.env.*
 
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs
+*.log
+
+# Database
+*.sqlite3
+*.db
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# IDEs
+.idea/
+
+# Python bytecode
+*.pyc
+
+# Temporary files
+*.tmp
+*.swp
+*~
+
+# Sensitive files
+secrets.json
+credentials.json
