@@ -1,2 +1,0 @@
-"""Indian swing screener package."""
-
